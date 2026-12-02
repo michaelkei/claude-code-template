@@ -22,7 +22,6 @@ process.stdin.on("end", () => {
 
   // [正規表現, ブロック理由]
   const rules = [
-    [/(^|[;&|]\s*)rm\s+(-[a-zA-Z]*r|-[a-zA-Z]*f[a-zA-Z]*r|--recursive)/, "rm -rf / rm -r（再帰削除）は禁止されています"],
     [/git\s+push\s+.*(-f|--force)/, "git push --force は禁止されています"],
     [/git\s+reset\s+--hard/, "git reset --hard は禁止されています"],
     [/git\s+clean\s+-[a-zA-Z]*f/, "git clean -f は禁止されています"],
@@ -35,6 +34,17 @@ process.stdin.on("end", () => {
     [/(Get-Content|gc|type)\s+[^|;&]*\.ssh[\\/]id_/i, "SSH秘密鍵へのアクセスは禁止されています"],
     [/Start-Process\b[^|;&]*-Verb\s+RunAs/i, "管理者権限での実行（Start-Process -Verb RunAs）は禁止されています"],
   ];
+
+  // rm の再帰削除（-rf / -f -r / -R / --recursive / rm x -r / /bin/rm / xargs rm など）。
+  // 引用符の中の文章（コミット文など）は消してから見る。bash -c や ssh に渡した中身は、引用符を空白にして見る
+  const flag = String.raw`rm\s(?:[^;|&\n]*\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?=[\s)};|&` + "`" + String.raw`]|$)`;
+  const head = String.raw`(?:^|[;&|({\n` + "`" + String.raw`]|\s(?:then|do|else|exec|-exec|-execdir)\s)\s*(?:(?:xargs|command|env|nohup|time)\s+(?:[^;|&\n]*\s)?)?(?:\\|[^\s;|&]*\/)?`;
+  const bare = command.replace(/'[^']*'/g, "").replace(/"[^"]*"/g, "");
+  const wrapped = /(^|[;&|]\s*)(ssh|eval|(ba|z)?sh\s+-c)\s/.test(command);
+  if (new RegExp(head + flag).test(bare) || (wrapped && new RegExp(String.raw`\b` + flag).test(command.replace(/["']/g, " ")))) {
+    process.stderr.write("🚫 ブロック: rm の再帰削除（-r / -R / --recursive）は禁止されています\n");
+    process.exit(2);
+  }
 
   for (const [re, msg] of rules) {
     if (re.test(command)) {
