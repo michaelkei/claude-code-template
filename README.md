@@ -11,7 +11,7 @@ Claude Code のセットアップ・ハーネス・セキュリティ・宿題�
 |---|---|---|
 | `harness/harness-workflow.md` | ハーネスワークフロー定義（Planner→Generator→Evaluator） | 2-1 ハンズオン③（任意） |
 | `security/SECURITY-SETUP.md` | セキュリティ設定の手順書（コピペ用プロンプト集） | 2-1 ハンズオン⑤ |
-| `security/block-dangerous-commands.js` | 危険コマンド検知フック（Node 版・全OS対応） | 2-1 付録C（任意・発展） |
+| `security/block-dangerous-commands.js` | 危険コマンド検知 Hook（Node 版・全OS対応） | 2-1 ハンズオン⑤ Step 3 |
 | `templates/business_flow_breakdown_prompt.md` | 宿題用プロンプト（業務フロー文章化） | 2-1 の宿題 |
 | `templates/global_claude_md_prompt.md` | グローバル `~/.claude/CLAUDE.md` 作成プロンプト | 2-1 ハンズオン③ Step 3 |
 | `cb/README.md` | CB Full で、どの回にどのファイルを使うかの案内 | CB Full の受講者は最初に開く |
