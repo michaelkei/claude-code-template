@@ -20,19 +20,28 @@ process.stdin.on("end", () => {
   }
   if (!command) process.exit(0);
 
-  // git の前に付くオプション（-C <フォルダ> / -c 設定=値 / --git-dir= など）を外した形で判定する。
-  // 外さないと `git -C ~/app reset --hard` が素通りする（deny の前方一致も同じく素通りする）
+  // git の前に付くオプション（-C <フォルダ> / -c 設定=値 / -P / --git-dir= など）を外した形も作る。
+  // 外さないと `git -C ~/app reset --hard` が素通りする（deny の前方一致も同じく素通りする）。
+  // 判定は「元の文字列」と「外した文字列」の両方で行い、どちらかに当たれば止める
+  // （外す処理が $(…) の中身まで消すので、外した文字列だけで判定すると、そこに隠した命令を見逃す）
+  const ARG = String.raw`(?:"[^"]*"|'[^']*'|[^\s;|&()<>]+)`;
+  const GLOBAL_OPT = new RegExp(
+    String.raw`(^|[^\w.-])git\s+(?:-[Cc]\s*${ARG}|--(?:git-dir|work-tree|namespace|exec-path|config-env|super-prefix|list-cmds)(?:=${ARG}|\s+${ARG})|--[a-z][\w-]*(?:=${ARG})?|-[a-zA-Z]+)(?=[\s;|&()<>]|$)`,
+    "g"
+  );
   let git = command;
   for (let prev = ""; prev !== git; ) {
     prev = git;
-    git = git
-      .replace(/(^|[^\w.-])git\s+-[Cc]\s*("[^"]*"|'[^']*'|[^\s;|&]+)/g, "$1git")
-      .replace(/(^|[^\w.-])git\s+--(no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks|git-dir|work-tree|namespace)(=("[^"]*"|[^\s;|&]+))?(?=\s|$)/g, "$1git");
+    git = git.replace(GLOBAL_OPT, "$1git");
   }
+  const variants = [command, git];
   // git push の引数だけを切り出して、-f / --force… / +ブランチ名（強制）を探す。
-  // 行全体を見るとブランチ名の中の「-f」（my-feature など）で誤って止めてしまう
-  const isForcePush = (git.replace(/["']/g, " ").match(/\bgit\s+push[^;|&\n]*/g) || []).some((seg) =>
-    /(^|\s)(-[a-zA-Z]*f[a-zA-Z]*|--force([-=][\w=-]*)?)(\s|$)|\s\+\S+/.test(seg)
+  // 行全体を見るとブランチ名の中の「-f」（my-feature など）で誤って止めてしまう。
+  // フラグの直後が ) や > でも止める（`(git push --force)` `git push -f>/dev/null`）
+  const isForcePush = variants.some((v) =>
+    (v.replace(/["']/g, " ").match(/\bgit\s+push[^;|&\n]*/g) || []).some((seg) =>
+      /(^|[\s(])(-[a-zA-Z]*f[a-zA-Z]*|--force([-=][\w=-]*)?)(?=[\s)}`><;|&]|$)|\s\+[^\s)}`><;|&]+/.test(seg)
+    )
   );
   if (isForcePush) {
     process.stderr.write("🚫 ブロック: git push --force（強制送信）は禁止されています\n");
@@ -68,7 +77,7 @@ process.stdin.on("end", () => {
   }
 
   for (const [re, msg] of rules) {
-    if (re.test(git)) {
+    if (variants.some((v) => re.test(v))) {
       process.stderr.write(`🚫 ブロック: ${msg}\n`);
       process.exit(2); // exit 2 = Claude Code はこのツール実行をブロックする
     }
