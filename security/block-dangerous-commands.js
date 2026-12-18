@@ -43,7 +43,16 @@ process.stdin.on("end", () => {
       /(^|[\s(])(-[a-zA-Z]*f[a-zA-Z]*|--force([-=][\w=-]*)?)(?=[\s)}`><;|&]|$)|\s\+[^\s)}`><;|&]+/.test(seg)
     )
   );
-  if (isForcePush) {
+  // 外し方に頼らない最後の守り: 引用符の中身を消した文字列で、git と危険な操作が同じ行にあれば止める。
+  // `git -C $(…) reset --hard` のように値の形が想定外でも、オプションの種類を数え漏らしても止まる
+  const FORCE_FLAG = /(^|[\s(])(-[a-zA-Z]*f[a-zA-Z]*|--force([-=][\w=-]*)?)(?=[\s)}`><;|&]|$)|\s\+[^\s)}`><;|&]+/;
+  const unquoted = command.replace(/'[^']*'/g, " ").replace(/"[^"]*"/g, " ");
+  const loosePush = [...unquoted.matchAll(/\bgit\b[^\n]*?\spush(?=[\s)]|$)([^;|&\n]*)/g)].some((m) => FORCE_FLAG.test(" " + m[1]));
+  if (/\bgit\b[^\n]*\s(reset\s+--hard|clean\s+-[a-zA-Z]*f)/.test(unquoted)) {
+    process.stderr.write("🚫 ブロック: git reset --hard / git clean -f は禁止されています\n");
+    process.exit(2);
+  }
+  if (isForcePush || loosePush) {
     process.stderr.write("🚫 ブロック: git push --force（強制送信）は禁止されています\n");
     process.exit(2);
   }
