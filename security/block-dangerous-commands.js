@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse hook: 破壊的コマンドをブロック（deny設定の二重化・保険）
 // 全OS対応（Nodeで実行・jq/bash不要）。Node.js が必要（公式インストーラで入れた Claude Code は Node.js を含まないので、node -v で確認する）。
-// 検知: rm再帰 / git push --force / git reset --hard / git clean -f / .env読み取り / SSH秘密鍵読み取り
+// 検知: rm再帰 / git push --force / git reset --hard / git clean -f（git -C などを挟んだ形も） / curl … | bash / .env読み取り / SSH秘密鍵読み取り
 //
 // 使い方: ~/.claude/scripts/ に置き、~/.claude/settings.json の hooks.PreToolUse に
 //   matcher "Bash|PowerShell"・command "node <このファイルの絶対パス>" で登録する。
@@ -20,11 +20,32 @@ process.stdin.on("end", () => {
   }
   if (!command) process.exit(0);
 
+  // git の前に付くオプション（-C <フォルダ> / -c 設定=値 / --git-dir= など）を外した形で判定する。
+  // 外さないと `git -C ~/app reset --hard` が素通りする（deny の前方一致も同じく素通りする）
+  let git = command;
+  for (let prev = ""; prev !== git; ) {
+    prev = git;
+    git = git
+      .replace(/(^|[^\w.-])git\s+-[Cc]\s*("[^"]*"|'[^']*'|[^\s;|&]+)/g, "$1git")
+      .replace(/(^|[^\w.-])git\s+--(no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks|git-dir|work-tree|namespace)(=("[^"]*"|[^\s;|&]+))?(?=\s|$)/g, "$1git");
+  }
+  // git push の引数だけを切り出して、-f / --force… / +ブランチ名（強制）を探す。
+  // 行全体を見るとブランチ名の中の「-f」（my-feature など）で誤って止めてしまう
+  const isForcePush = (git.replace(/["']/g, " ").match(/\bgit\s+push[^;|&\n]*/g) || []).some((seg) =>
+    /(^|\s)(-[a-zA-Z]*f[a-zA-Z]*|--force([-=][\w=-]*)?)(\s|$)|\s\+\S+/.test(seg)
+  );
+  if (isForcePush) {
+    process.stderr.write("🚫 ブロック: git push --force（強制送信）は禁止されています\n");
+    process.exit(2);
+  }
+
   // [正規表現, ブロック理由]
   const rules = [
-    [/git\s+push\s+.*(-f|--force)/, "git push --force は禁止されています"],
     [/git\s+reset\s+--hard/, "git reset --hard は禁止されています"],
     [/git\s+clean\s+-[a-zA-Z]*f/, "git clean -f は禁止されています"],
+    // ダウンロードしたものをそのままシェルに渡す（curl … | bash など）。
+    // deny の Bash(curl * | sh) は「|」で区切ってから照合されるため効かない。ここで止める
+    [/\b(curl|wget)\b[^;&\n]*\|\s*(sudo\s+)?(\/\S*\/)?(ba|z|da|k|fi)?sh\b/, "ダウンロードしたスクリプトをそのまま実行する（curl … | bash）のは禁止されています。先に保存して中身を確認してください"],
     [/(cat|less|more|head|tail|source|\.)\s+.*\.env/, ".envファイルへのアクセスは禁止されています"],
     [/(cat|less|more|head|tail)\s+.*\.ssh\/id_/, "SSH秘密鍵へのアクセスは禁止されています"],
     // --- PowerShell 系（Windows では Claude Code が PowerShell を主なシェルとして使う） ---
@@ -47,7 +68,7 @@ process.stdin.on("end", () => {
   }
 
   for (const [re, msg] of rules) {
-    if (re.test(command)) {
+    if (re.test(git)) {
       process.stderr.write(`🚫 ブロック: ${msg}\n`);
       process.exit(2); // exit 2 = Claude Code はこのツール実行をブロックする
     }

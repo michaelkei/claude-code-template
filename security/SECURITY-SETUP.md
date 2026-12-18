@@ -30,7 +30,6 @@ deny に入れる項目（先頭の // は「パソコン全体」を意味し�
 - Bash(rm -rf *) / Bash(rm -r *) / Bash(rm -fr *) / Bash(rm -f -r *)
 - Bash(rm -R *) / Bash(rm -Rf *) / Bash(rm -fR *) / Bash(rm --recursive *)
 - Bash(sudo *)
-- Bash(curl * | sh) / Bash(curl * | bash)
 - Bash(git push --force*) / Bash(git push -f*)
 - Bash(git reset --hard*) / Bash(git clean -fd*) / Bash(git clean -f*)
 
@@ -62,7 +61,9 @@ Write(...) というルールは追加しないでください（Claude Code の
 >
 > 鍵も**ファイル名ではなく置き場所で**守ります。`~/.ssh/id_*` では `id_` で始まらない鍵（`my-server-key` など）が守られないためです。
 
-> これでメルカリ社「Claude Code Meetup Tokyo 2026」発表の5項目（bypass禁止 / curl確認 / .env禁止 / sudo禁止 / セキュリティポリシー埋め込み）の土台が揃います（ポリシー埋め込みはハンズオン④のグローバル CLAUDE.md 側）。
+> これでメルカリ社「Claude Code Meetup Tokyo 2026」発表の5項目（bypass禁止 / curl確認 / .env禁止 / sudo禁止 / セキュリティポリシー埋め込み）の土台が揃います（ポリシー埋め込みはハンズオン④のグローバル CLAUDE.md 側、curl確認は 2 の Hook 側）。
+>
+> `curl … | bash`（ダウンロードしたものをそのまま実行）は deny では止まりません。Claude Code は deny を照合する前にコマンドを `|` や `&&` で区切って1つずつ見るので、`Bash(curl * | bash)` と書いても一致しないためです。これは 2 の Hook で止めます。
 
 ---
 
@@ -72,7 +73,7 @@ Write(...) というルールは追加しないでください（Claude Code の
 コマンド実行の直前に内容を検査し、危険なものを止める **PreToolUse の Hook** を足します。
 **Hooks の仕組みは 2-3 で詳しく扱います**ので、ここは「入れておくだけ」でOK。
 
-- 検知内容: `rm` の再帰削除（`-rf` / `-r` / `-f -r` / `-R` / `--recursive` / `/bin/rm` などの書き換えも） / `git push --force` / `git reset --hard` / `git clean -f` / `.env` 読み取り / SSH秘密鍵読み取り
+- 検知内容: `rm` の再帰削除（`-rf` / `-r` / `-f -r` / `-R` / `--recursive` / `/bin/rm` などの書き換えも） / `git push --force`（`+main` のような強制送信も） / `git reset --hard` / `git clean -f`（`git -C フォルダ` を挟んだ形も） / `curl … | bash`（ダウンロードしたものをそのまま実行） / `.env` 読み取り / SSH秘密鍵読み取り
 - **Node 版なので全OS対応・jq不要**（Node.js が必要。公式インストーラで入れた Claude Code は Node.js を含まない）
 - 実体ファイルは同梱の `security/block-dangerous-commands.js`
 
@@ -92,4 +93,4 @@ Write(...) というルールは追加しないでください（Claude Code の
 
 > この Hook は deny と役割が重なる「保険」です。**1（deny）だけでも標準は確保されますが、1と2の両方を入れるのが確実です。**
 > deny の `Bash(...)` は書いた文字列の前方一致で判定するため、`rm -rf` と書いたルールは、綴りを変えた形までは捕まえません（よくある形は 1 に登録してあります）。2 の Hook は `rm` の引数全体を見て判定するので、`/bin/rm -rf`・`xargs rm -rf` などの書き換えにも反応します（2026-12-03 に強化。それより前の版を入れた人は、1 と 2 をもう一度入れ直してください）。`find -delete` や、Python などのプログラムが自分で消す経路は、どちらでも止まりません。
-> （Windows 側の `PowerShell(...)` はエイリアスを正規化して判定するので、`Remove-Item` と書いたルールが `rm` `del` `erase` にも効きます）`sudo` と `curl | bash` は deny 側でブロック済みのため、この Hook には含めていません（deny と Hook で全体をカバーする設計）。
+> （Windows 側の `PowerShell(...)` はエイリアスを正規化して判定するので、`Remove-Item` と書いたルールが `rm` `del` `erase` にも効きます）`sudo` は deny 側でブロック済みのため、この Hook には含めていません。`curl | bash` は deny では止まらないので、この Hook が止めます（deny と Hook で全体をカバーする設計）。
