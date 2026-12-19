@@ -93,10 +93,12 @@ process.stdin.on("end", () => {
   // 引用符の中身とコメント（# 以降）は消してから見る（"--staged" や # --staged で通り抜けさせない）
   const restoreBad = variants.some((v) =>
     (v.replace(/'[^']*'|"[^"]*"/g, " X ").match(/\bgit\s+restore\b[^;|&\n]*/g) || []).some((seg) => {
-      const s = seg.replace(/\s#.*$/, "");
-      const staged = /\s(--staged|-[a-zA-Z]*S[a-zA-Z]*)(?=\s|$)/.test(s);
-      const work = /\s(--worktree|-[a-zA-Z]*W[a-zA-Z]*)(?=\s|$)/.test(s);
-      return !staged || work;
+      // 通すのは「git restore --staged（または -S）[--] <ファイル…>」の形だけ。ほかのオプションが1つでもあれば止める
+      // （--work のような略し方や -sS のような並べ方で、変更を消す指定が紛れ込むのを防ぐ）
+      const args = seg.replace(/\s#.*$/, "").trim().split(/\s+/).slice(2);
+      const staged = args.some((a) => a === "--staged" || a === "-S");
+      const onlySafe = args.every((a) => a === "--staged" || a === "-S" || a === "--" || !a.startsWith("-"));
+      return !(staged && onlySafe);
     })
   );
   if (restoreBad) {
@@ -126,7 +128,11 @@ process.stdin.on("end", () => {
     if (ENV_ARG.test(s)) return true;
     return s.split(/[\s=:<>()`]+/).some((tok) => {
       const base = tok.split("/").pop();
-      return /[*?[\]{}]/.test(base) && globHitsEnv(base);
+      if (!/[*?[\]{}$]/.test(base)) return false;
+      if (globHitsEnv(base)) return true;
+      // 迷ったら止める: 展開される記号（{ } , * ? [ ] $変数）を取り除くと「.」の後に e・n・v が順に並ぶものは止める
+      const flat = base.replace(/\$\{?\w*\}?/g, "").replace(/[{}\[\]*?,$]/g, "");
+      return /\.[^.]*e[^.]*n[^.]*v/i.test(flat) && !/\.env\.example$/.test(flat);
     });
   });
   if (envSeen) {
