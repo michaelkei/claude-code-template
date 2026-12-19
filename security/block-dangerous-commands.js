@@ -67,7 +67,6 @@ process.stdin.on("end", () => {
     [/\b(curl|wget)\b[^;&\n]*\|\s*(sudo\s+)?(\/\S*\/)?(ba|z|da|k|fi)?sh\b/, "ダウンロードしたスクリプトをそのまま実行する（curl … | bash）のは禁止されています。先に保存して中身を確認してください"],
     // まだコミットしていない変更を消す操作（取り消せない）。git restore --staged（取り消しの準備だけ）は通す
     [/\bgit\s+checkout\s+(?:[^;|&\n]*\s)?--(?=\s|$)|\bgit\s+checkout\s+\.(?=[\s;|&]|$)/, "変更を破棄する git checkout -- / git checkout . は禁止されています"],
-    [/\bgit\s+restore\b(?![^;|&\n]*--staged)/, "変更を破棄する git restore は禁止されています（--staged だけは使えます）"],
     [/\bgit\s+stash\s+(drop|clear)\b/, "退避した変更を消す git stash drop / clear は禁止されています"],
     [/\bgh\s+pr\s+merge\b/, "gh pr merge（取り消せない統合）は禁止されています。GitHub の画面で中身を見てから自分で押してください"],
     [/(cat|less|more|head|tail)\s+.*\.ssh\/id_/, "SSH秘密鍵へのアクセスは禁止されています"],
@@ -90,10 +89,47 @@ process.stdin.on("end", () => {
     process.exit(2);
   }
 
+  // git restore は、--staged（-S）だけを付けた「取り消しの準備」だけ通す。--worktree（-W）が付く・--staged が無い形は変更を消すので止める。
+  // 引用符の中身とコメント（# 以降）は消してから見る（"--staged" や # --staged で通り抜けさせない）
+  const restoreBad = variants.some((v) =>
+    (v.replace(/'[^']*'|"[^"]*"/g, " X ").match(/\bgit\s+restore\b[^;|&\n]*/g) || []).some((seg) => {
+      const s = seg.replace(/\s#.*$/, "");
+      const staged = /\s(--staged|-[a-zA-Z]*S[a-zA-Z]*)(?=\s|$)/.test(s);
+      const work = /\s(--worktree|-[a-zA-Z]*W[a-zA-Z]*)(?=\s|$)/.test(s);
+      return !staged || work;
+    })
+  );
+  if (restoreBad) {
+    process.stderr.write("🚫 ブロック: 変更を破棄する git restore は禁止されています（--staged だけは使えます）\n");
+    process.exit(2);
+  }
+
   // .env を引数に取るコマンドはすべて止める（cat に限らず grep・cp・python などでも中身が読めるため）。
-  // 見本の .env.example と、.gitignore に書き足す操作は通す。プログラムの中から読む経路までは止まらない
-  const ENV_ARG = /(^|[\s'"=:\/<>(`])\.env(?:\.(?!example(?![\w.-]))[\w.-]+)?(?=$|[\s'")<>;|&`])/;
-  if (!/\.gitignore\b/.test(command) && variants.some((v) => ENV_ARG.test(v))) {
+  // 引用符と \ を外した形で見る（.en''v や .e\nv も .env に戻る）。ワイルドカード（.env* / .e?v / {.env,x}）も止める。
+  // 通すのは、見本の .env.example と、「echo / printf … >> .gitignore」だけの1命令（中に $( や ` があれば通さない）。
+  // プログラムの中から読む経路までは止まらない
+  const ENV_ARG = /(^|[\s=:\/<>(`{,])\.env(?:\.(?!example(?![\w.-]))[\w.-]+)?(?=$|[\s)<>;|&`*?[{},])/;
+  const ENV_NAMES = [".env", ".env.local", ".env.production", ".env.development"];
+  const globHitsEnv = (pat) => {
+    const alts = [];
+    const m = pat.match(/^(.*?)\{([^{}]*)\}(.*)$/);
+    if (m) m[2].split(",").forEach((x) => alts.push(m[1] + x + m[3])); else alts.push(pat);
+    return alts.some((a) => {
+      if (!a.startsWith(".") && !a.startsWith("[")) return false;
+      const re = a.replace(/[.+^$()|\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, ".").replace(/\[!/g, "[^");
+      try { return ENV_NAMES.some((n) => new RegExp("^" + re + "$").test(n)); } catch { return true; }
+    });
+  };
+  const deq = command.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
+  const envSeen = deq.split(/&&|\|\||[;|&\n]/).some((s) => {
+    if (/^\s*(echo|printf)\s[^>$`<]*>>?\s*[\w.\/~-]*\.gitignore\s*$/.test(s)) return false;
+    if (ENV_ARG.test(s)) return true;
+    return s.split(/[\s=:<>()`]+/).some((tok) => {
+      const base = tok.split("/").pop();
+      return /[*?[\]{}]/.test(base) && globHitsEnv(base);
+    });
+  });
+  if (envSeen) {
     process.stderr.write("🚫 ブロック: .env ファイルを扱うコマンドは禁止されています（見本の .env.example は使えます）\n");
     process.exit(2);
   }
