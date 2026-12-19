@@ -92,12 +92,13 @@ process.stdin.on("end", () => {
   // git restore は、--staged（-S）だけを付けた「取り消しの準備」だけ通す。--worktree（-W）が付く・--staged が無い形は変更を消すので止める。
   // 引用符の中身とコメント（# 以降）は消してから見る（"--staged" や # --staged で通り抜けさせない）
   const restoreBad = variants.some((v) =>
-    (v.replace(/'[^']*'|"[^"]*"/g, " X ").match(/\bgit\s+restore\b[^;|&\n]*/g) || []).some((seg) => {
+    (v.match(/\bgit\s+restore\b[^;|&\n]*/g) || []).some((seg) => {
       // 通すのは「git restore --staged（または -S）[--] <ファイル…>」の形だけ。ほかのオプションが1つでもあれば止める
       // （--work のような略し方や -sS のような並べ方で、変更を消す指定が紛れ込むのを防ぐ）
       const args = seg.replace(/\s#.*$/, "").trim().split(/\s+/).slice(2);
       const staged = args.some((a) => a === "--staged" || a === "-S");
-      const onlySafe = args.every((a) => a === "--staged" || a === "-S" || a === "--" || !a.startsWith("-"));
+      // 引数は、ふつうのパス文字だけ（引用符・$・{ }・* などを含むものは、展開後が読めないので止める）
+      const onlySafe = args.every((a) => a === "--staged" || a === "-S" || a === "--" || (/^[\w.\/@+-]+$/.test(a) && !a.startsWith("-")));
       return !(staged && onlySafe);
     })
   );
@@ -122,7 +123,11 @@ process.stdin.on("end", () => {
       try { return ENV_NAMES.some((n) => new RegExp("^" + re + "$").test(n)); } catch { return true; }
     });
   };
-  const deq = command.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
+  const ansi = (s) => s.replace(/\\x([0-9a-fA-F]{1,2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\u([0-9a-fA-F]{1,4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+  const decoded = command.replace(/\$'((?:[^'\\]|\\.)*)'/g, (_, s) => ansi(s)).replace(/\$"/g, '"');
+  const deq = decoded.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
   const envSeen = deq.split(/&&|\|\||[;|&\n]/).some((s) => {
     if (/^\s*(echo|printf)\s[^>$`<]*>>?\s*[\w.\/~-]*\.gitignore\s*$/.test(s)) return false;
     if (ENV_ARG.test(s)) return true;
@@ -132,7 +137,7 @@ process.stdin.on("end", () => {
       if (globHitsEnv(base)) return true;
       // 迷ったら止める: 展開される記号（{ } , * ? [ ] $変数）を取り除くと「.」の後に e・n・v が順に並ぶものは止める
       const flat = base.replace(/\$\{?\w*\}?/g, "").replace(/[{}\[\]*?,$]/g, "");
-      return /\.[^.]*e[^.]*n[^.]*v/i.test(flat) && !/\.env\.example$/.test(flat);
+      return /\.[^.]*e[^.]*n[^.]*v/i.test(flat);
     });
   });
   if (envSeen) {
