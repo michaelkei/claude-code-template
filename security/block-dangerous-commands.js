@@ -126,6 +126,11 @@ process.stdin.on("end", () => {
   const ansi = (s) => s.replace(/\\x([0-9a-fA-F]{1,2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/\\u([0-9a-fA-F]{1,4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+  // $'…' の中に \ の書き方があるものは、戻しきれない書き方（\U・\c など）で隠せるので、まとめて止める
+  if (/\$'(?:[^'\\]|\\.)*\\(?:[^'\\]|\\.)*'/.test(command)) {
+    process.stderr.write("🚫 ブロック: $'…' の中で \\ を使う書き方は禁止されています（中身を読めないため）\n");
+    process.exit(2);
+  }
   const decoded = command.replace(/\$'((?:[^'\\]|\\.)*)'/g, (_, s) => ansi(s)).replace(/\$"/g, '"');
   const deq = decoded.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
   const envSeen = deq.split(/&&|\|\||[;|&\n]/).some((s) => {
