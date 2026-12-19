@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse hook: 破壊的コマンドをブロック（deny設定の二重化・保険）
 // 全OS対応（Nodeで実行・jq/bash不要）。Node.js が必要（公式インストーラで入れた Claude Code は Node.js を含まないので、node -v で確認する）。
-// 検知: rm再帰 / git push --force / git reset --hard / git clean -f（git -C などを挟んだ形も） / curl … | bash / .env読み取り / SSH秘密鍵読み取り
+// 検知: rm再帰 / git push --force / git reset --hard / git clean -f / 変更の破棄（git checkout -- ・git restore・git stash drop/clear）/ gh pr merge
+//       （git -C などを挟んだ形も） / curl … | bash / .env を引数に取るコマンド（.env.example は除く） / SSH秘密鍵読み取り
 //
 // 使い方: ~/.claude/scripts/ に置き、~/.claude/settings.json の hooks.PreToolUse に
 //   matcher "Bash|PowerShell"・command "node <このファイルの絶対パス>" で登録する。
@@ -64,7 +65,11 @@ process.stdin.on("end", () => {
     // ダウンロードしたものをそのままシェルに渡す（curl … | bash など）。
     // deny の Bash(curl * | sh) は「|」で区切ってから照合されるため効かない。ここで止める
     [/\b(curl|wget)\b[^;&\n]*\|\s*(sudo\s+)?(\/\S*\/)?(ba|z|da|k|fi)?sh\b/, "ダウンロードしたスクリプトをそのまま実行する（curl … | bash）のは禁止されています。先に保存して中身を確認してください"],
-    [/(cat|less|more|head|tail|source|\.)\s+.*\.env/, ".envファイルへのアクセスは禁止されています"],
+    // まだコミットしていない変更を消す操作（取り消せない）。git restore --staged（取り消しの準備だけ）は通す
+    [/\bgit\s+checkout\s+(?:[^;|&\n]*\s)?--(?=\s|$)|\bgit\s+checkout\s+\.(?=[\s;|&]|$)/, "変更を破棄する git checkout -- / git checkout . は禁止されています"],
+    [/\bgit\s+restore\b(?![^;|&\n]*--staged)/, "変更を破棄する git restore は禁止されています（--staged だけは使えます）"],
+    [/\bgit\s+stash\s+(drop|clear)\b/, "退避した変更を消す git stash drop / clear は禁止されています"],
+    [/\bgh\s+pr\s+merge\b/, "gh pr merge（取り消せない統合）は禁止されています。GitHub の画面で中身を見てから自分で押してください"],
     [/(cat|less|more|head|tail)\s+.*\.ssh\/id_/, "SSH秘密鍵へのアクセスは禁止されています"],
     // --- PowerShell 系（Windows では Claude Code が PowerShell を主なシェルとして使う） ---
     [/(^|[;&|]\s*)(Remove-Item|ri|rd|rmdir|del|erase)\b[^|;&]*\s-(Recurse|Force|r\b|fo\b)/i, "Remove-Item の再帰・強制削除は禁止されています"],
@@ -82,6 +87,14 @@ process.stdin.on("end", () => {
   const wrapped = /(^|[;&|]\s*)(ssh|eval|(ba|z)?sh\s+-c)\s/.test(command);
   if (new RegExp(head + flag).test(bare) || (wrapped && new RegExp(String.raw`\b` + flag).test(command.replace(/["']/g, " ")))) {
     process.stderr.write("🚫 ブロック: rm の再帰削除（-r / -R / --recursive）は禁止されています\n");
+    process.exit(2);
+  }
+
+  // .env を引数に取るコマンドはすべて止める（cat に限らず grep・cp・python などでも中身が読めるため）。
+  // 見本の .env.example と、.gitignore に書き足す操作は通す。プログラムの中から読む経路までは止まらない
+  const ENV_ARG = /(^|[\s'"=:\/<>(`])\.env(?:\.(?!example(?![\w.-]))[\w.-]+)?(?=$|[\s'")<>;|&`])/;
+  if (!/\.gitignore\b/.test(command) && variants.some((v) => ENV_ARG.test(v))) {
+    process.stderr.write("🚫 ブロック: .env ファイルを扱うコマンドは禁止されています（見本の .env.example は使えます）\n");
     process.exit(2);
   }
 
